@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JimmyWeb — LLM Browser-in-a-Browser</title>
+  <meta name="description" content="A full web browser inside your browser where every single page, link, and search result is generated live at ~15,000 tok/s by ChatJimmy (Taalas HC1)." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230f1115'/><text x='16' y='23' font-size='20' text-anchor='middle'>⚡</text></svg>" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="browser">
+    <!-- Tab strip -->
+    <div id="tabbar">
+      <div class="window-dots" aria-hidden="true">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <div id="tabs" role="tablist"></div>
+      <button id="btn-new-tab" class="icon-btn" title="New Tab">+</button>
+      <div id="brand-pill" title="Powered by ChatJimmy / Taalas HC1">
+        <span class="pulse-dot" id="conn-dot"></span>
+        <span>JimmyWeb</span>
+      </div>
+    </div>
+
+    <!-- Navigation & Omnibox -->
+    <div id="toolbar">
+      <div class="nav-group">
+        <button id="btn-back" class="icon-btn" title="Back" disabled>←</button>
+        <button id="btn-fwd" class="icon-btn" title="Forward" disabled>→</button>
+        <button id="btn-reload" class="icon-btn" title="Regenerate this URL (fresh hallucination)">↻</button>
+        <button id="btn-home" class="icon-btn" title="JimmyWeb Home">⌂</button>
+      </div>
+
+      <form id="omnibox-form" autocomplete="off">
+        <span id="omnibox-badge" title="AI-generated page">⚡</span>
+        <input id="omnibox" type="text" spellcheck="false" placeholder="Enter any URL or search the hallucinated web…" />
+        <button type="button" id="btn-bookmark" class="omni-btn" title="Bookmark this page">☆</button>
+      </form>
+
+      <div class="tool-group">
+        <span id="speed-pill" class="speed-pill" title="Taalas HC1 inference stats">ready</span>
+        <button id="btn-source" class="pill-btn" title="Toggle View Generated HTML Source">&lt;/&gt;</button>
+        <button id="btn-settings" class="pill-btn" title="Endpoint, Reality Mode & Prompt Settings">⚙</button>
+      </div>
+    </div>
+
+    <!-- Bookmarks bar -->
+    <div id="bookmarks-bar"></div>
+
+    <!-- Progress bar -->
+    <div id="progress-track"><div id="progress-bar"></div></div>
+
+    <!-- Main Viewport -->
+    <div id="viewport">
+      <div id="home-view" hidden></div>
+      <iframe id="page-frame" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>
+      <div id="source-view" hidden>
+        <div class="source-header">
+          <span id="source-meta">Generated HTML</span>
+          <button type="button" id="btn-copy-source" class="pill-btn">Copy HTML</button>
+        </div>
+        <pre id="source-code"></pre>
+      </div>
+      <div id="hover-url" hidden></div>
+    </div>
+  </div>
+
+  <!-- Settings Drawer -->
+  <div id="settings-backdrop" hidden></div>
+  <aside id="settings-drawer" hidden>
+    <div class="drawer-head">
+      <h2>JimmyWeb Settings</h2>
+      <button type="button" id="btn-close-settings" class="icon-btn">✕</button>
+    </div>
+    <div class="drawer-body">
+      <label class="field">
+        <span>ChatJimmy API Endpoint</span>
+        <input id="set-endpoint" type="url" placeholder="https://chatjimmy.ai/api/chat" />
+        <small>
+          <code>chatjimmy.ai</code> does not send CORS headers. Use your Cloudflare Worker URL
+          (<code>worker/worker.js</code> in this repo) on GitHub Pages, or run <code>node server.mjs</code> locally
+          (auto-uses <code>/api/chat</code>). You can also pass <code>?api=https://…</code> in the URL.
+        </small>
+      </label>
+
+      <label class="field">
+        <span>Reality / Era Mode</span>
+        <select id="set-vibe">
+          <option value="modern">Modern Web (authentic &amp; rich)</option>
+          <option value="geocities">1999 GeoCities / Web 1.0</option>
+          <option value="scifi">Year 2099 Sci-Fi Internet</option>
+          <option value="satire">Unhinged Parody / Satire</option>
+          <option value="minimal">Fast Ultra-Clean Minimal</option>
+        </select>
+      </label>
+
+      <div class="field-row">
+        <label class="field">
+          <span>Model</span>
+          <input id="set-model" type="text" value="llama3.1-8B" />
+        </label>
+        <label class="field">
+          <span>topK (creativity)</span>
+          <input id="set-topk" type="number" min="1" max="50" step="1" value="8" />
+        </label>
+      </div>
+
+      <label class="check-field">
+        <input id="set-context" type="checkbox" checked />
+        <span>Pass clicked link text &amp; referrer for coherent rabbit holes</span>
+      </label>
+
+      <label class="field">
+        <span>Custom System Prompt Override (optional)</span>
+        <textarea id="set-prompt" rows="5" placeholder="Leave blank to use built-in JimmyWeb prompt for the selected Reality Mode…"></textarea>
+      </label>
+
+      <div class="drawer-actions">
+        <button type="button" id="btn-test-conn" class="pill-btn">Test Endpoint</button>
+        <button type="button" id="btn-reset-settings" class="pill-btn">Reset Defaults</button>
+        <button type="button" id="btn-save-settings" class="pill-btn primary">Save</button>
+      </div>
+      <div id="settings-status" class="settings-status"></div>
+    </div>
+  </aside>
+
+  <script src="./app.js"></script>
+</body>
+</html>
