@@ -11,20 +11,20 @@ Live site: **https://yiheinchai.com/jimmyweb/**
 - **Reality / Era Modes:** Switch between *Modern Web*, *1999 GeoCities*, *Year 2099 Sci-Fi*, *Unhinged Satire*, or *Minimal*, plus `topK` and custom system prompts in **⚙ Settings**.
 - **Live Taalas HC1 telemetry:** Displays `tok/s`, hardware generation ms, and decoded tokens right in the toolbar.
 
-## CORS Note (Making `yiheinchai.com/jimmyweb` work for all visitors)
+## Live Deployment & CORS Relay
 
-`https://chatjimmy.ai/api/chat` does **not** return an `Access-Control-Allow-Origin` header, so browsers block direct cross-origin `fetch()` from static GitHub Pages.
+`https://chatjimmy.ai/api/chat` does **not** return an `Access-Control-Allow-Origin` header, so the browser client sends requests directly through the deployed Cloudflare Worker CORS relay (`worker/worker.js`):
 
-Two instant fixes included in this repo:
+- **Live Browser App:** https://yiheinchai.com/jimmyweb/
+- **Default CORS Relay:** `https://jimmyweb-proxy.chaiyihein.workers.dev/api/chat` (streaming pass-through to `https://chatjimmy.ai/api/chat`)
 
-1. **Free Cloudflare Worker CORS relay (recommended for `yiheinchai.com/jimmyweb`):**
-   ```bash
-   cd worker && npx wrangler deploy
-   ```
-   Then set the deployed `https://jimmyweb-proxy.<your-subdomain>.workers.dev/api/chat` URL in **⚙ Settings** (or pass `?api=https://…` in the URL, or set it as the default in `app.js`).
+### Local Dev Server
+```bash
+node server.mjs
+# Open http://localhost:3456 (auto-uses local /api/chat proxy)
+```
 
-2. **Local zero-dependency dev server (works immediately):**
-   ```bash
-   node server.mjs
-   # Open http://localhost:3456
-   ```
+### Redeploying the Cloudflare Worker
+```bash
+cd worker && npx wrangler deploy
+```

@@ -78,11 +78,10 @@
     <div class="drawer-body">
       <label class="field">
         <span>ChatJimmy API Endpoint</span>
-        <input id="set-endpoint" type="url" placeholder="https://chatjimmy.ai/api/chat" />
+        <input id="set-endpoint" type="url" placeholder="https://jimmyweb-proxy.chaiyihein.workers.dev/api/chat" />
         <small>
-          <code>chatjimmy.ai</code> does not send CORS headers. Use your Cloudflare Worker URL
-          (<code>worker/worker.js</code> in this repo) on GitHub Pages, or run <code>node server.mjs</code> locally
-          (auto-uses <code>/api/chat</code>). You can also pass <code>?api=https://…</code> in the URL.
+          Defaults to the deployed Cloudflare Worker CORS relay (<code>jimmyweb-proxy.chaiyihein.workers.dev/api/chat</code>),
+          or <code>/api/chat</code> when running <code>node server.mjs</code> locally. You can also pass <code>?api=https://…</code> in the URL.
         </small>
       </label>
 

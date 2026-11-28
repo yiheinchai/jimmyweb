@@ -1,6 +1,7 @@
 (() => {
-  const STORAGE_SETTINGS = 'jimmyweb_settings_v1';
+  const STORAGE_SETTINGS = 'jimmyweb_settings_v2';
   const STORAGE_BOOKMARKS = 'jimmyweb_bookmarks_v1';
+  const DEFAULT_PROXY_ENDPOINT = 'https://jimmyweb-proxy.chaiyihein.workers.dev/api/chat';
   const STATS_RE = /<\|stats\|>([\s\S]+?)<\|\/stats\|>\s*$/;
 
   const IS_LOCALHOST =
@@ -68,7 +69,7 @@
   function defaultEndpoint() {
     const qp = new URLSearchParams(location.search).get('api');
     if (qp) return qp.trim();
-    return IS_LOCALHOST ? '/api/chat' : 'https://chatjimmy.ai/api/chat';
+    return IS_LOCALHOST ? '/api/chat' : DEFAULT_PROXY_ENDPOINT;
   }
 
   function loadSettings() {
