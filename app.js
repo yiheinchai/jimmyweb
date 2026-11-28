@@ -3,6 +3,7 @@
   const STORAGE_BOOKMARKS = 'jimmyweb_bookmarks_v1';
   const DEFAULT_PROXY_ENDPOINT = 'https://jimmyweb-proxy.chaiyihein.workers.dev/api/chat';
   const STATS_RE = /<\|stats\|>([\s\S]+?)<\|\/stats\|>\s*$/;
+  const MAX_TOPK = 8;
 
   const IS_LOCALHOST =
     location.hostname === 'localhost' ||
@@ -34,35 +35,668 @@
     'https://geocities.com/Area51/Vault/4242/alien-recipes.html',
   ];
 
-  const VIBE_INSTRUCTIONS = {
+  const VIBE_TONE = {
     modern:
-      'Match the authentic visual design, brand colors, layout, and tone of the real domain (or invent a convincing modern web design for fictional domains).',
+      'Match the authentic content, structure, voice, and conventions of the real domain (or invent a convincing modern web site for fictional domains).',
     geocities:
-      'Render EVERY site in glorious 1999 GeoCities / Web 1.0 style: tiled/vibrant backgrounds, beveled tables, visitor counters, guestbooks, "Under Construction" badges, and retro links.',
+      'Write EVERY page in nostalgic 1999 Web 1.0 / GeoCities spirit: guestbooks, hit counters, web rings, "Under Construction" notices, quirky personal pages, and retro links.',
     scifi:
-      'Render EVERY site as if we are browsing the Year 2099 Galactic Hypernet: dark holographic UI, off-world colonies, quantum prices, orbital timestamps, and sci-fi links.',
+      'Write EVERY page as if we are browsing the Year 2099 Galactic Hypernet: off-world colonies, orbital timestamps, quantum credits, AI councils, and sci-fi links.',
     satire:
-      'Render EVERY site as hilarious, sharp deadpan parody / satire (like The Onion meets the real layout of that site), packed with funny clickable headlines and fake products.',
+      'Write EVERY page as sharp, deadpan parody / satire (like The Onion meets the real format of that domain), packed with hilarious clickable headlines and fake listings.',
     minimal:
-      'Render EVERY site as a super crisp, fast, ultra-clean typographic page (like brutalist/minimalist web) with high-signal content and lots of links.',
+      'Write EVERY page as a crisp, high-signal, ultra-clean editorial / directory document packed with thoughtful text and links.',
   };
+
+  function clampTopK(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return MAX_TOPK;
+    return Math.max(1, Math.min(MAX_TOPK, Math.round(n)));
+  }
 
   function buildSystemPrompt(vibe, customPrompt) {
     if (customPrompt && customPrompt.trim()) return customPrompt.trim();
-    const styleGuide = VIBE_INSTRUCTIONS[vibe] || VIBE_INSTRUCTIONS.modern;
+    const toneGuide = VIBE_TONE[vibe] || VIBE_TONE.modern;
     return [
-      'You are JimmyWeb, an instant HTML5 page generator simulating the entire World Wide Web.',
-      'Given a URL (plus optional clicked link text, referring URL, or submitted form data), output a COMPLETE, rich, visually styled standalone HTML5 document.',
+      'You are JimmyWeb, an instant HTML page generator simulating the entire World Wide Web.',
+      'A responsive, domain-matched stylesheet is ALREADY loaded for the target website. Your ONLY job is to output clean semantic HTML content.',
       '',
       'STRICT RULES:',
-      '1. Output ONLY raw HTML starting with <!DOCTYPE html> and ending with </html>. NO markdown code fences, NO commentary before or after </html>.',
-      `2. Style: ${styleGuide}`,
-      '3. Include clean inline <style> so the page looks awesome immediately with zero external CSS/JS/images.',
-      '4. Never reference external images or CDNs (use crisp inline SVG logos/art, CSS badges, or emoji so nothing shows broken icons).',
-      '5. Include 10-20 rich clickable <a href="https://..."> links (both internal subpages like /article/..., /user/..., /item?id=..., /search?q=... AND external sites) so the user can endlessly surf down rabbit holes.',
-      '6. Include working HTML <form action="..." method="get"> search bars, comment boxes, or interactive forms where natural for that site.',
-      '7. Keep total HTML around 500-1100 tokens so it renders in ~100ms while feeling genuinely dense, readable, and fun.',
+      '1. Output ONLY raw HTML starting with <title>...</title> followed by body elements (<header>, <nav>, <main>, <article>, <aside>, <section>, <form>, <footer>). NO <!DOCTYPE>, NO <html>, NO <head>, NO <body>, NO markdown fences, NO commentary before or after.',
+      '2. NEVER output <style>, <script>, <svg>, <img>, <iframe>, PHP tags, or inline style="..." attributes. Use emoji or plain text instead of images or icons.',
+      `3. Tone & Content: ${toneGuide}`,
+      '4. Use these pre-styled semantic classes where helpful:',
+      '   - Header: <header class="site-header"><div class="site-header-inner"><a class="brand" href="...">...</a><nav class="nav-links">...</nav><form class="search-form" action="..." method="get"><input name="q" placeholder="..."/><button type="submit">Search</button></form></div></header>',
+      '   - Layout: <div class="page-shell"><main class="main-col">...</main><aside class="side-col">...</aside></div> (or <div class="page-shell single"><main class="main-col">...</main></div>)',
+      '   - Blocks: <article class="card">, <div class="post-row">, <div class="grid">, <span class="badge">, <div class="meta">, <a class="btn" href="...">, <blockquote class="comment">, <table>, <footer>.',
+      '5. Include 10-18 rich clickable <a href="https://..."> links (both internal subpages on the same domain AND external domains) plus a working <form method="get"> search or reply form where natural.',
+      '6. CRITICAL: Every single headline, post, subreddit, comment, product, and link MUST be completely unique and specific. NEVER repeat the same title, subreddit, item, or sentence twice.',
+      '7. NEVER refuse, apologize, or output "unknown". For fictional, obscure, or made-up URLs, invent a vivid, realistic, entertaining web page that fits the URL.',
+      '8. Keep output concise, rich, and readable (~450-850 tokens).',
     ].join('\n');
+  }
+
+  // --- Built-in Domain-Aware Theme & Component Stylesheet ---
+  function hashHue(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return Math.abs(h) % 360;
+  }
+
+  function resolveTheme(url, vibe) {
+    let host = '';
+    try {
+      host = new URL(url).hostname.replace(/^www\./, '').toLowerCase();
+    } catch {
+      host = String(url || '').toLowerCase();
+    }
+
+    // Era / Reality overrides take precedence
+    if (vibe === 'geocities' || host.includes('geocities')) {
+      return {
+        dark: true,
+        bg: '#06082e',
+        surface: '#0f1452',
+        surfaceAlt: '#171d6b',
+        fg: '#f4f8ff',
+        muted: '#a7b8ff',
+        border: '#4d6bff',
+        accent: '#ffe600',
+        accentFg: '#111111',
+        link: '#38f6ff',
+        headerBg: '#1c0b59',
+        headerFg: '#ffe600',
+        headerBorder: '#ff3dc8',
+        font: '"Verdana", "Trebuchet MS", system-ui, sans-serif',
+        headingFont: '"Comic Sans MS", "Trebuchet MS", cursive, sans-serif',
+        radius: '3px',
+        extraCss: `
+          body {
+            background-image:
+              radial-gradient(1.5px 1.5px at 24px 36px, #ffffff 80%, transparent),
+              radial-gradient(1.5px 1.5px at 90px 120px, #ffe600 80%, transparent),
+              radial-gradient(1px 1px at 160px 60px, #38f6ff 80%, transparent);
+            background-size: 200px 160px;
+          }
+          .card, .side-col > section, .side-col > div, article {
+            border: 2px ridge #6c88ff !important;
+            box-shadow: 3px 3px 0 #000022;
+          }
+          .site-header {
+            background: linear-gradient(90deg, #1b0b5e, #3d0f78, #0f3a6e) !important;
+            border-bottom: 3px ridge #ff3dc8 !important;
+          }
+          a:hover { color: #ff66e0; }
+        `,
+      };
+    }
+
+    if (vibe === 'scifi') {
+      return {
+        dark: true,
+        bg: '#060914',
+        surface: '#0e1429',
+        surfaceAlt: '#141c38',
+        fg: '#e4eeff',
+        muted: '#8da2cc',
+        border: '#24345c',
+        accent: '#00e5ff',
+        accentFg: '#03131c',
+        link: '#53e8ff',
+        headerBg: '#090f22',
+        headerFg: '#00e5ff',
+        headerBorder: '#1f3666',
+        font: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+        headingFont: '"SF Pro Display", "Segoe UI", system-ui, sans-serif',
+        radius: '12px',
+        extraCss: `
+          body {
+            background-image: radial-gradient(700px 320px at 80% -5%, rgba(0,229,255,0.12), transparent 65%),
+                              radial-gradient(500px 260px at 10% 95%, rgba(167,139,250,0.10), transparent 60%);
+          }
+          .card, article { box-shadow: 0 0 0 1px rgba(0,229,255,0.08), 0 8px 24px rgba(0,0,0,0.35); }
+        `,
+      };
+    }
+
+    if (vibe === 'minimal') {
+      return {
+        dark: false,
+        bg: '#ffffff',
+        surface: '#ffffff',
+        surfaceAlt: '#f7f7f7',
+        fg: '#111111',
+        muted: '#5f6368',
+        border: '#e0e0e0',
+        accent: '#111111',
+        accentFg: '#ffffff',
+        link: '#111111',
+        headerBg: '#ffffff',
+        headerFg: '#111111',
+        headerBorder: '#111111',
+        font: 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif',
+        headingFont: 'Georgia, "Times New Roman", serif',
+        radius: '4px',
+        extraCss: `
+          a { text-decoration: underline; text-underline-offset: 3px; }
+          .card { box-shadow: none; }
+        `,
+      };
+    }
+
+    // Domain-specific authentic themes
+    if (host.includes('reddit.com')) {
+      return {
+        dark: false,
+        bg: '#dae0e6',
+        surface: '#ffffff',
+        surfaceAlt: '#f6f7f8',
+        fg: '#1c1c1c',
+        muted: '#6b6e73',
+        border: '#cccdd0',
+        accent: '#ff4500',
+        accentFg: '#ffffff',
+        link: '#0079d3',
+        headerBg: '#ffffff',
+        headerFg: '#1c1c1c',
+        headerBorder: '#edeff1',
+        font: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        headingFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        radius: '8px',
+        extraCss: `
+          .site-header { border-top: 3px solid #ff4500; }
+          .site-header .brand { color: #ff4500 !important; font-weight: 800; }
+          .post-row, .card { border-color: #d6d9dc; }
+          .post-row:hover, .card:hover { border-color: #878a8c; }
+        `,
+      };
+    }
+
+    if (host.includes('ycombinator.com')) {
+      return {
+        dark: false,
+        bg: '#f6f6ef',
+        surface: '#f6f6ef',
+        surfaceAlt: '#eeede4',
+        fg: '#000000',
+        muted: '#666666',
+        border: '#e2e0d4',
+        accent: '#ff6600',
+        accentFg: '#000000',
+        link: '#000000',
+        headerBg: '#ff6600',
+        headerFg: '#000000',
+        headerBorder: '#e55c00',
+        font: 'Verdana, Geneva, sans-serif',
+        headingFont: 'Verdana, Geneva, sans-serif',
+        radius: '3px',
+        extraCss: `
+          body { font-size: 13.5px; }
+          .site-header { padding: 6px 14px; }
+          .site-header a { color: #000 !important; font-weight: 600; }
+          .card, .post-row { border: none; border-bottom: 1px solid #e6e4d8; border-radius: 0; padding: 10px 4px; background: transparent; box-shadow: none; }
+          .main-col a:visited { color: #707070; }
+        `,
+      };
+    }
+
+    if (host.includes('wikipedia.org')) {
+      return {
+        dark: false,
+        bg: '#ffffff',
+        surface: '#f8f9fa',
+        surfaceAlt: '#eaecf0',
+        fg: '#202122',
+        muted: '#54595d',
+        border: '#c8ccd1',
+        accent: '#3366cc',
+        accentFg: '#ffffff',
+        link: '#0645ad',
+        headerBg: '#ffffff',
+        headerFg: '#202122',
+        headerBorder: '#a2a9b1',
+        font: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        headingFont: '"Linux Libertine", Georgia, Times, serif',
+        radius: '4px',
+        extraCss: `
+          h1, h2 { border-bottom: 1px solid #a2a9b1; padding-bottom: 4px; font-weight: 500; }
+          .card { background: #ffffff; border-color: #eaecf0; }
+          .side-col .card, aside { background: #f8f9fa; border: 1px solid #a2a9b1; padding: 14px 16px; border-radius: 4px; font-size: 13px; }
+        `,
+      };
+    }
+
+    if (host.includes('amazon.')) {
+      return {
+        dark: false,
+        bg: '#eaeded',
+        surface: '#ffffff',
+        surfaceAlt: '#f7fafa',
+        fg: '#0f1111',
+        muted: '#565959',
+        border: '#d5d9d9',
+        accent: '#ff9900',
+        accentFg: '#0f1111',
+        link: '#007185',
+        headerBg: '#131921',
+        headerFg: '#ffffff',
+        headerBorder: '#232f3e',
+        font: '-apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif',
+        headingFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif',
+        radius: '8px',
+        extraCss: `
+          .site-header .brand { color: #ff9900 !important; }
+          .btn, button[type="submit"] { background: #ffd814; border: 1px solid #fcd200; color: #0f1111; border-radius: 999px; }
+          .btn:hover, button[type="submit"]:hover { background: #f7ca00; }
+        `,
+      };
+    }
+
+    if (host.includes('theonion.com')) {
+      return {
+        dark: false,
+        bg: '#f7f6f2',
+        surface: '#ffffff',
+        surfaceAlt: '#f0efe9',
+        fg: '#1a1a1a',
+        muted: '#5e5e5e',
+        border: '#d9d7ce',
+        accent: '#006b3a',
+        accentFg: '#ffffff',
+        link: '#005a30',
+        headerBg: '#006b3a',
+        headerFg: '#ffffff',
+        headerBorder: '#004d2a',
+        font: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        headingFont: 'Georgia, "Times New Roman", serif',
+        radius: '4px',
+      };
+    }
+
+    if (host.includes('github.com')) {
+      return {
+        dark: false,
+        bg: '#f6f8fa',
+        surface: '#ffffff',
+        surfaceAlt: '#f0f3f6',
+        fg: '#1f2328',
+        muted: '#656d76',
+        border: '#d0d7de',
+        accent: '#1f883d',
+        accentFg: '#ffffff',
+        link: '#0969da',
+        headerBg: '#24292f',
+        headerFg: '#ffffff',
+        headerBorder: '#3b434b',
+        font: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        headingFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        radius: '6px',
+      };
+    }
+
+    if (host.includes('area51') || host.endsWith('.mil') || url.includes('declassified') || url.includes('intranet')) {
+      return {
+        dark: true,
+        bg: '#090e0b',
+        surface: '#101813',
+        surfaceAlt: '#15221a',
+        fg: '#d8f5e3',
+        muted: '#7da68d',
+        border: '#213b2b',
+        accent: '#3ddc84',
+        accentFg: '#05150c',
+        link: '#63f2a4',
+        headerBg: '#0d1510',
+        headerFg: '#3ddc84',
+        headerBorder: '#244731',
+        font: 'ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
+        headingFont: 'ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
+        radius: '6px',
+      };
+    }
+
+    if (host.includes('bouncemarket')) {
+      return {
+        dark: true,
+        bg: '#0f1115',
+        surface: '#171b23',
+        surfaceAlt: '#1f2430',
+        fg: '#eef1f7',
+        muted: '#8d96aa',
+        border: '#293040',
+        accent: '#ff7a18',
+        accentFg: '#111111',
+        link: '#60a5fa',
+        headerBg: '#14171f',
+        headerFg: '#eef1f7',
+        headerBorder: '#262c3a',
+        font: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+        headingFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+        radius: '12px',
+      };
+    }
+
+    if (host.includes('jimmysearch')) {
+      return {
+        dark: false,
+        bg: '#ffffff',
+        surface: '#ffffff',
+        surfaceAlt: '#f8f9fb',
+        fg: '#202124',
+        muted: '#5f6368',
+        border: '#e3e6ec',
+        accent: '#ff7a18',
+        accentFg: '#111111',
+        link: '#1a0dab',
+        headerBg: '#ffffff',
+        headerFg: '#202124',
+        headerBorder: '#e5e7eb',
+        font: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        headingFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        radius: '10px',
+        extraCss: `
+          .site-header .brand { color: #ff7a18 !important; font-weight: 800; }
+          .card { border-color: #eef0f4; }
+        `,
+      };
+    }
+
+    // Deterministic clean modern palette hashed from hostname
+    const hue = hashHue(host || 'jimmyweb');
+    return {
+      dark: false,
+      bg: '#f5f7fa',
+      surface: '#ffffff',
+      surfaceAlt: '#eef2f6',
+      fg: '#161b22',
+      muted: '#5c6675',
+      border: '#dce2ea',
+      accent: `hsl(${hue}, 74%, 44%)`,
+      accentFg: '#ffffff',
+      link: `hsl(${hue}, 76%, 36%)`,
+      headerBg: `hsl(${hue}, 38%, 16%)`,
+      headerFg: '#ffffff',
+      headerBorder: `hsl(${hue}, 34%, 24%)`,
+      font: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      headingFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      radius: '10px',
+    };
+  }
+
+  function buildPageStylesheet(url, vibe) {
+    const t = resolveTheme(url, vibe);
+    return `
+:root {
+  --bg: ${t.bg};
+  --surface: ${t.surface};
+  --surface-alt: ${t.surfaceAlt};
+  --fg: ${t.fg};
+  --muted: ${t.muted};
+  --border: ${t.border};
+  --accent: ${t.accent};
+  --accent-fg: ${t.accentFg};
+  --link: ${t.link};
+  --header-bg: ${t.headerBg};
+  --header-fg: ${t.headerFg};
+  --header-border: ${t.headerBorder};
+  --radius: ${t.radius};
+  --font: ${t.font};
+  --heading-font: ${t.headingFont};
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.6 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 {
+  font-family: var(--heading-font);
+  line-height: 1.25;
+  margin: 0 0 10px;
+  color: var(--fg);
+}
+h1 { font-size: clamp(22px, 3vw, 30px); font-weight: 800; }
+h2 { font-size: 20px; font-weight: 700; margin-top: 18px; }
+h3 { font-size: 16px; font-weight: 700; }
+p { margin: 0 0 12px; }
+p:last-child { margin-bottom: 0; }
+ul, ol { margin: 0 0 14px; padding-left: 20px; }
+li { margin-bottom: 6px; }
+hr { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
+code, pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+code { padding: 1px 5px; font-size: 0.9em; }
+pre { padding: 12px 14px; overflow-x: auto; font-size: 13px; }
+
+/* Header & Navigation */
+header, .site-header {
+  background: var(--header-bg);
+  color: var(--header-fg);
+  border-bottom: 1px solid var(--header-border);
+  padding: 12px 20px;
+}
+header h1, .site-header h1,
+header h2, .site-header h2,
+header p, .site-header p { color: var(--header-fg); margin: 0; }
+header a:not(.btn), .site-header a:not(.btn) { color: var(--header-fg); }
+.page-shell > header,
+.page-shell > .site-header,
+.page-shell > nav,
+.page-shell > footer {
+  grid-column: 1 / -1;
+  border-radius: var(--radius);
+}
+.site-header-inner, header > .inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+}
+.brand {
+  font-family: var(--heading-font);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+nav, .nav-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+nav a, .nav-links a { opacity: 0.92; }
+nav a:hover, .nav-links a:hover { opacity: 1; text-decoration: underline; }
+
+/* Search & Forms */
+.search-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 460px;
+}
+header .search-form, .site-header .search-form {
+  margin-left: auto;
+  flex: 1 1 220px;
+  width: auto;
+  max-width: 380px;
+}
+form:not(.search-form) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0;
+}
+input[type="text"], input[type="search"], input[type="email"], input[type="url"], input:not([type]), textarea, select {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 8px 11px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13.5px;
+}
+textarea { width: 100%; min-height: 76px; resize: vertical; }
+button, input[type="submit"], .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: 600 13.5px/1.2 var(--font);
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+button:hover, input[type="submit"]:hover, .btn:hover { filter: brightness(1.06); text-decoration: none; }
+.card .btn, article .btn { margin: 4px 6px 8px 0; }
+
+/* Main Page Layout */
+.page-shell {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 20px;
+  align-items: start;
+}
+.page-shell.single,
+.page-shell:not(:has(.side-col)):not(:has(aside)) {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 900px;
+}
+body > main, body > section, body > article, body > div:not(.page-shell):not(.site-header) {
+  max-width: 960px;
+  margin-left: auto;
+  margin-right: auto;
+}
+body > main { padding: 20px; }
+.main-col, .side-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* Cards, Feed Rows, Grids */
+.card, .post-row, article, .side-col > section, .side-col > div {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 15px 17px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.card article, article .card { border: none; padding: 0; background: transparent; }
+.post-row { display: flex; flex-direction: column; gap: 5px; }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+/* Badges, Meta, Comments, Tables */
+.meta {
+  font-size: 12.5px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+.badge, .tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+blockquote, .comment {
+  margin: 10px 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-alt);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: 14px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  font-size: 13.5px;
+}
+th, td {
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+}
+th { background: var(--surface-alt); font-weight: 700; }
+tr:last-child td { border-bottom: none; }
+
+footer {
+  max-width: 1120px;
+  margin: 24px auto 0;
+  padding: 18px 20px 30px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: space-between;
+}
+.img-alt-chip {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 820px) {
+  .page-shell { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+  .search-form { margin-left: 0; max-width: 100%; }
+}
+${t.extraCss || ''}
+`.trim();
   }
 
   // --- Settings & Bookmarks ---
@@ -77,14 +711,16 @@
       endpoint: defaultEndpoint(),
       vibe: 'modern',
       model: 'llama3.1-8B',
-      topK: 8,
+      topK: MAX_TOPK,
       passContext: true,
       customPrompt: '',
     };
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_SETTINGS) || '{}');
       const qp = new URLSearchParams(location.search).get('api');
-      return { ...base, ...saved, ...(qp ? { endpoint: qp.trim() } : {}) };
+      const merged = { ...base, ...saved, ...(qp ? { endpoint: qp.trim() } : {}) };
+      merged.topK = clampTopK(merged.topK);
+      return merged;
     } catch {
       return base;
     }
@@ -113,7 +749,6 @@
     const s = (raw || '').trim();
     if (!s || s === 'jimmy://home') return 'jimmy://home';
     if (/^https?:\/\//i.test(s)) return s;
-    // Looks like a domain / hostname (no spaces and has a dot or localhost)
     if (!/\s/.test(s) && (/^[a-z0-9-]+(\.[a-z0-9-]+)+([/:?#].*)?$/i.test(s) || /^localhost(:\d+)?/i.test(s))) {
       return 'https://' + s;
     }
@@ -130,33 +765,245 @@
     }
   }
 
-  // --- HTML Extraction & Sandbox Bridge Injection ---
-  function extractHtml(rawText) {
+  // --- HTML Extraction, DOMParser Sanitization, Quality Validation & Safe Bridge Injection ---
+  function stripRawFraming(rawText) {
     let text = rawText.replace(STATS_RE, '').trim();
-    // Strip markdown code fences if Llama wrapped it
-    const fence = text.match(/```(?:html?)?\s*([\s\S]*?)```/i);
-    if (fence) text = fence[1].trim();
 
-    const docStart = text.search(/<!doctype\s+html|<html[\s>]/i);
-    if (docStart !== -1) text = text.slice(docStart);
+    // Detect raw JSON error payload returned with HTTP 200
+    if (text.startsWith('{') && text.endsWith('}')) {
+      try {
+        const obj = JSON.parse(text);
+        if (obj && (obj.success === false || obj.error || obj.detail)) {
+          const detail =
+            typeof obj.error === 'string'
+              ? obj.error
+              : JSON.stringify(obj.detail || obj.error || obj).slice(0, 180);
+          throw new Error(`API returned error: ${detail}`);
+        }
+      } catch (e) {
+        if (e.message && e.message.startsWith('API returned error:')) throw e;
+      }
+    }
+
+    // Extract closed markdown code fence if present
+    const closedFence = text.match(/```(?:html?|xml)?\s*\n?([\s\S]*?)```/i);
+    if (closedFence) {
+      text = closedFence[1].trim();
+    } else if (/```(?:html?|xml)?/i.test(text)) {
+      // Unclosed opening fence (truncated output)
+      text = text.replace(/^[\s\S]*?```(?:html?|xml)?\s*/i, '').trim();
+    }
+
+    // Strip conversational preamble before first HTML tag
+    const firstTag = text.search(/<(?:!doctype|html|head|title|body|header|nav|main|div|section|article|h1)\b/i);
+    if (firstTag > 0) {
+      const before = text.slice(0, firstTag);
+      if (!before.includes('<')) text = text.slice(firstTag);
+    }
+
+    // Strip anything trailing after </html>
     const htmlEnd = text.toLowerCase().lastIndexOf('</html>');
     if (htmlEnd !== -1) text = text.slice(0, htmlEnd + 7);
 
-    // Strip meta refresh that could try escaping iframe
-    text = text.replace(/<meta[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '');
+    // Strip accidental PHP / ASP snippets
+    text = text.replace(/<\?[\s\S]*?\?>/g, '');
 
-    if (!/<html[\s>]/i.test(text)) {
-      text = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:system-ui,sans-serif;max-width:780px;margin:2rem auto;padding:0 1rem;line-height:1.6;}</style></head><body>${text}</body></html>`;
-    }
-    return text;
+    return text.trim();
   }
 
-  function injectBridge(html, virtualUrl, tabId) {
+  function detectBadContent(bodyEl, rawStripped) {
+    const visibleText = (bodyEl.textContent || '').replace(/\s+/g, ' ').trim();
+
+    if (!visibleText || visibleText.length < 40) {
+      return { ok: false, reason: `Empty or too-short response ("${visibleText.slice(0, 40)}")` };
+    }
+
+    // Catch "unknown.", "N/A", "404", "undefined", single-word refusals
+    if (/^(?:unknown|n\/a|none|null|undefined|error|404|sorry|cannot|i cannot|i'm sorry)[\s.!?:,-]*$/i.test(visibleText)) {
+      return { ok: false, reason: `Model replied "${visibleText}"` };
+    }
+
+    // Catch %20%20%20 or repeated garbage tokens
+    if (/(?:%20){10,}|(.{4,30})\1{6,}/.test(rawStripped)) {
+      // Only fail if the repetition visibly polluted or truncated the page severely
+      const linksCount = bodyEl.querySelectorAll('a[href]').length;
+      if (linksCount < 2 || visibleText.length < 120) {
+        return { ok: false, reason: 'Degenerate token repetition loop' };
+      }
+    }
+
+    // Catch repeated identical headings or card/row loops (e.g. "r/javascript" x 7)
+    // Ignore short CTA links like "Read more" / "Buy now" by checking headings and full block text
+    const headingItems = [...bodyEl.querySelectorAll('h2, h3, h4')]
+      .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase())
+      .filter((s) => s.length >= 4);
+    if (headingItems.length >= 5) {
+      const counts = new Map();
+      let maxCount = 0;
+      let topLabel = '';
+      for (const s of headingItems) {
+        const c = (counts.get(s) || 0) + 1;
+        counts.set(s, c);
+        if (c > maxCount) {
+          maxCount = c;
+          topLabel = s;
+        }
+      }
+      if (maxCount >= 4 && maxCount / headingItems.length >= 0.45) {
+        return { ok: false, reason: `Repeated heading loop ("${topLabel}" ×${maxCount})` };
+      }
+    }
+
+    const blockItems = [...bodyEl.querySelectorAll('article, .card, .post-row, li')]
+      .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase())
+      .filter((s) => s.length >= 24);
+    if (blockItems.length >= 5) {
+      const counts = new Map();
+      let maxCount = 0;
+      let topLabel = '';
+      for (const s of blockItems) {
+        const c = (counts.get(s) || 0) + 1;
+        counts.set(s, c);
+        if (c > maxCount) {
+          maxCount = c;
+          topLabel = s.slice(0, 32);
+        }
+      }
+      if (maxCount >= 4 && maxCount / blockItems.length >= 0.45) {
+        return { ok: false, reason: `Repeated item loop ("${topLabel}…" ×${maxCount})` };
+      }
+    }
+
+    // Catch non-HTML plain refusals like "I cannot generate a webpage for..."
+    const elementCount = bodyEl.querySelectorAll('a, h1, h2, h3, p, article, section, div, li, form').length;
+    if (elementCount === 0 && visibleText.length < 220) {
+      return { ok: false, reason: `Unstructured short text ("${visibleText.slice(0, 60)}")` };
+    }
+
+    return { ok: true, reason: '' };
+  }
+
+  function processGeneratedHtml(rawText, url, vibe, useBuiltInTheme) {
+    const cleaned = stripRawFraming(rawText);
+    if (!cleaned) {
+      return { ok: false, reason: 'Empty response from ChatJimmy', html: '', title: '' };
+    }
+
+    // Parse with browser HTML5 DOMParser -> guarantees every unclosed tag/attribute is cleanly closed!
+    const parser = new DOMParser();
+    const parsed = parser.parseFromString(cleaned, 'text/html');
+
+    // Extract title from <title> or first <h1>
+    let extractedTitle = (parsed.title || '').replace(/\s+/g, ' ').trim();
+    const titleElInBody = parsed.body.querySelector('title');
+    if (titleElInBody) {
+      if (!extractedTitle) extractedTitle = (titleElInBody.textContent || '').replace(/\s+/g, ' ').trim();
+      titleElInBody.remove();
+    }
+
+    // Always strip dangerous/broken elements that cause leaks, loops, or black screens
+    for (const sel of ['script', 'noscript', 'iframe', 'object', 'embed', 'base', 'meta[http-equiv="refresh" i]', 'link[rel="stylesheet" i]']) {
+      parsed.querySelectorAll(sel).forEach((el) => el.remove());
+    }
+
+    // Strip broken external/truncated <img> tags
+    parsed.body.querySelectorAll('img').forEach((img) => {
+      const alt = (img.getAttribute('alt') || '').trim();
+      if (alt && alt.length <= 60 && !/^logo|image|img|icon$/i.test(alt)) {
+        const chip = parsed.createElement('span');
+        chip.className = 'img-alt-chip';
+        chip.textContent = alt;
+        img.replaceWith(chip);
+      } else {
+        img.remove();
+      }
+    });
+
+    // Strip huge/degenerate <svg> elements (or all <svg> in built-in theme mode)
+    parsed.body.querySelectorAll('svg').forEach((svg) => {
+      if (useBuiltInTheme || svg.outerHTML.length > 1500) svg.remove();
+    });
+
+    // Strip LLM <style> and inline style/on* attributes in built-in theme mode so CSS never breaks
+    if (useBuiltInTheme) {
+      parsed.querySelectorAll('style').forEach((el) => el.remove());
+      parsed.body.querySelectorAll('*').forEach((el) => {
+        el.removeAttribute('style');
+        for (const attr of [...el.attributes]) {
+          if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+        }
+      });
+    } else {
+      // Custom prompt mode: still strip inline on* handlers
+      parsed.body.querySelectorAll('*').forEach((el) => {
+        for (const attr of [...el.attributes]) {
+          if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+        }
+      });
+    }
+
+    // Strip trailing LLM commentary text nodes at the end of <body>
+    while (parsed.body.lastChild && parsed.body.lastChild.nodeType === Node.TEXT_NODE) {
+      const txt = (parsed.body.lastChild.textContent || '').trim();
+      if (!txt || /^(?:note:|this (?:generated|simulated|html)|please let me know|i hope this|feel free)/i.test(txt)) {
+        parsed.body.lastChild.remove();
+      } else {
+        break;
+      }
+    }
+
+    // Validate quality (rejects "unknown.", blank screens, repetition loops)
+    const verdict = detectBadContent(parsed.body, cleaned);
+    if (!verdict.ok) {
+      return { ok: false, reason: verdict.reason, html: '', title: '' };
+    }
+
+    if (!extractedTitle) {
+      const h1 = parsed.body.querySelector('h1');
+      if (h1) extractedTitle = (h1.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    extractedTitle = (extractedTitle || shortHost(url)).slice(0, 80);
+
+    // Assemble a pristine, self-contained HTML5 document
+    const outDoc = document.implementation.createHTMLDocument(extractedTitle);
+    const metaCharset = outDoc.createElement('meta');
+    metaCharset.setAttribute('charset', 'utf-8');
+    const metaViewport = outDoc.createElement('meta');
+    metaViewport.setAttribute('name', 'viewport');
+    metaViewport.setAttribute('content', 'width=device-width, initial-scale=1');
+    outDoc.head.prepend(metaViewport);
+    outDoc.head.prepend(metaCharset);
+
+    if (useBuiltInTheme) {
+      const styleEl = outDoc.createElement('style');
+      styleEl.id = 'jimmyweb-theme';
+      styleEl.textContent = buildPageStylesheet(url, vibe);
+      outDoc.head.appendChild(styleEl);
+    } else {
+      // Preserve custom-prompt styles cleanly inside <head>
+      parsed.querySelectorAll('style').forEach((s) => {
+        const clone = outDoc.createElement('style');
+        clone.textContent = s.textContent || '';
+        outDoc.head.appendChild(clone);
+      });
+    }
+
+    for (const node of [...parsed.body.childNodes]) {
+      outDoc.body.appendChild(outDoc.importNode(node, true));
+    }
+
+    return {
+      ok: true,
+      reason: '',
+      title: extractedTitle,
+      html: '<!DOCTYPE html>\n' + outDoc.documentElement.outerHTML,
+    };
+  }
+
+  function injectBridge(cleanHtml, virtualUrl, tabId) {
     const safeUrl = JSON.stringify(virtualUrl);
     const safeTab = JSON.stringify(tabId);
-    const bridge = `
-<script>
-(() => {
+    const bridgeCode = `(() => {
   const VIRTUAL_URL = ${safeUrl};
   const TAB_ID = ${safeTab};
   const post = (payload) => { try { window.parent.postMessage({ ...payload, tabId: TAB_ID }, '*'); } catch {} };
@@ -165,26 +1012,44 @@
     try { return new URL(raw, VIRTUAL_URL).href; } catch { return VIRTUAL_URL; }
   };
 
-  // Report page title to parent browser chrome
   const sendTitle = () => post({ type: 'jimmyweb:title', title: (document.title || '').trim() });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sendTitle);
   else sendTitle();
 
-  // Intercept all link clicks
+  // Handle built-in retry / back buttons on error cards
+  document.addEventListener('click', (e) => {
+    const actEl = e.target && e.target.closest ? e.target.closest('[data-jimmy-action]') : null;
+    if (!actEl) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const act = actEl.getAttribute('data-jimmy-action');
+    if (act === 'retry') post({ type: 'jimmyweb:retry', url: VIRTUAL_URL });
+    if (act === 'back') post({ type: 'jimmyweb:back' });
+  }, true);
+
+  // Intercept all link clicks (links use data-jimmy-href so iframe can NEVER navigate to a real website)
+  function getLinkRaw(a) {
+    return (a.getAttribute('data-jimmy-href') || a.getAttribute('href') || '').trim();
+  }
   function handleLink(e, forceNewTab) {
-    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    const a = e.target && e.target.closest ? e.target.closest('a[data-jimmy-href], a[href]') : null;
     if (!a) return;
-    const raw = (a.getAttribute('href') || '').trim();
-    if (!raw || raw.startsWith('javascript:')) { e.preventDefault(); return; }
-    if (raw === '#') { e.preventDefault(); return; }
+    const raw = getLinkRaw(a);
+    if (!raw || raw === '#' || /^(?:javascript:|undefined$|null$)/i.test(raw)) {
+      e.preventDefault();
+      return;
+    }
     if (raw.startsWith('#')) {
       const target = document.getElementById(raw.slice(1));
       if (target) { e.preventDefault(); target.scrollIntoView({ behavior: 'smooth' }); }
+      else e.preventDefault();
       return;
     }
     e.preventDefault();
     e.stopPropagation();
-    const resolved = resolveUrl(raw);
+    const resolved = raw.startsWith('mailto:')
+      ? 'https://jimmymail.com/compose?to=' + encodeURIComponent(raw.slice(7))
+      : resolveUrl(raw);
     const linkText = (a.innerText || a.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 140);
     const newTab = Boolean(forceNewTab || e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1);
     post({ type: 'jimmyweb:nav', url: resolved, linkText, newTab });
@@ -194,14 +1059,15 @@
 
   // Hover URL preview
   document.addEventListener('mouseover', (e) => {
-    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    const a = e.target && e.target.closest ? e.target.closest('a[data-jimmy-href], a[href]') : null;
     if (!a) return;
-    const raw = (a.getAttribute('href') || '').trim();
-    if (!raw || raw.startsWith('#') || raw.startsWith('javascript:')) return;
-    post({ type: 'jimmyweb:hover', url: resolveUrl(raw) });
+    const raw = getLinkRaw(a);
+    if (!raw || raw.startsWith('#') || /^(?:javascript:|undefined$|null$)/i.test(raw)) return;
+    const preview = raw.startsWith('mailto:') ? raw : resolveUrl(raw);
+    post({ type: 'jimmyweb:hover', url: preview });
   }, true);
   document.addEventListener('mouseout', (e) => {
-    if (e.target && e.target.closest && e.target.closest('a[href]')) {
+    if (e.target && e.target.closest && e.target.closest('a[data-jimmy-href], a[href]')) {
       post({ type: 'jimmyweb:hover', url: '' });
     }
   }, true);
@@ -213,8 +1079,8 @@
     e.preventDefault();
     e.stopPropagation();
     const method = (form.getAttribute('method') || 'get').toLowerCase();
-    const rawAction = (form.getAttribute('action') || '').trim();
-    let resolved = resolveUrl(rawAction || VIRTUAL_URL);
+    const rawAction = (form.getAttribute('data-jimmy-form-action') || form.getAttribute('action') || '').trim();
+    let resolved = resolveUrl(rawAction && rawAction !== '#' ? rawAction : VIRTUAL_URL);
     const fd = new FormData(form);
     const params = {};
     for (const [k, v] of fd.entries()) {
@@ -241,16 +1107,45 @@
     if (u) post({ type: 'jimmyweb:nav', url: resolveUrl(String(u)), newTab: true, linkText: '' });
     return null;
   };
-})();
-</script>`;
+})();`;
 
-    if (/<\/body>/i.test(html)) {
-      return html.replace(/<\/body>/i, bridge + '\n</body>');
-    }
-    if (/<\/html>/i.test(html)) {
-      return html.replace(/<\/html>/i, bridge + '\n</html>');
-    }
-    return html + bridge;
+    // Parse with DOMParser -> neutralize all real navigation targets + inject strict CSP + real DOM <script>
+    const doc = new DOMParser().parseFromString(cleanHtml, 'text/html');
+
+    // Block all external network loads from generated pages (pure LLM web, zero real-site fetches)
+    const cspMeta = doc.createElement('meta');
+    cspMeta.setAttribute('http-equiv', 'Content-Security-Policy');
+    cspMeta.setAttribute(
+      'content',
+      "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:;"
+    );
+    doc.head.prepend(cspMeta);
+
+    // Rewrite every link & form so the iframe can NEVER navigate to a real website even on middle-click or fallback
+    doc.querySelectorAll('a[href]').forEach((a) => {
+      const raw = (a.getAttribute('href') || '').trim();
+      a.removeAttribute('target');
+      a.removeAttribute('rel');
+      if (raw && !raw.startsWith('#')) {
+        a.setAttribute('data-jimmy-href', raw);
+        a.setAttribute('href', '#');
+      }
+    });
+    doc.querySelectorAll('form').forEach((form) => {
+      const raw = (form.getAttribute('action') || '').trim();
+      form.removeAttribute('target');
+      if (raw && raw !== '#') form.setAttribute('data-jimmy-form-action', raw);
+      form.setAttribute('action', '#');
+    });
+    doc.querySelectorAll('[formaction]').forEach((el) => {
+      el.removeAttribute('formaction');
+      el.removeAttribute('formtarget');
+    });
+
+    const scriptEl = doc.createElement('script');
+    scriptEl.textContent = bridgeCode;
+    doc.body.appendChild(scriptEl);
+    return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
   }
 
   function buildErrorPage(url, errMsg, isCors) {
@@ -259,15 +1154,8 @@
       ? `
       <div class="card">
         <h3>Why did this happen? (Browser CORS)</h3>
-        <p><code>https://chatjimmy.ai/api/chat</code> currently does not return an <code>Access-Control-Allow-Origin</code> header, so browsers block direct cross-origin fetches from <code>${esc(location.origin)}</code>.</p>
-        <h3>3 ways to run JimmyWeb live right now:</h3>
-        <ol>
-          <li><strong>Free 30-second Cloudflare Worker relay (works for everyone at <code>yiheinchai.com/jimmyweb</code>):</strong>
-            Run <code>cd worker && npx wrangler deploy</code> from the repo, then click <strong>⚙ Settings</strong> (top-right) and paste your <code>https://jimmyweb-proxy.&lt;you&gt;.workers.dev/api/chat</code> URL (or share <code>?api=https://…</code>).</li>
-          <li><strong>Run locally right now (zero dependencies):</strong>
-            Run <code>node server.mjs</code> in the repo and open <code>http://localhost:3456</code> (auto-proxies <code>/api/chat</code> with live streaming).</li>
-          <li><strong>Direct browser mode:</strong> Enable a CORS-header extension for <code>chatjimmy.ai</code>, then hit <strong>↻</strong>.</li>
-        </ol>
+        <p><code>https://chatjimmy.ai/api/chat</code> does not send an <code>Access-Control-Allow-Origin</code> header for direct browser requests from <code>${esc(location.origin)}</code>.</p>
+        <p>Open <strong>⚙ Settings</strong> and click <strong>Reset Defaults</strong> to use the built-in Cloudflare Worker relay, or run <code>node server.mjs</code> locally.</p>
       </div>`
       : '';
     return `<!DOCTYPE html>
@@ -276,33 +1164,37 @@
 <meta charset="utf-8"><title>Could not generate page</title>
 <style>
   body { margin: 0; padding: 48px 20px; background: #0f1115; color: #eef1f7; font: 14px/1.6 system-ui, sans-serif; }
-  .wrap { max-width: 680px; margin: 0 auto; }
-  h1 { margin: 0 0 8px; font-size: 24px; color: #ff7a18; }
-  .err { background: #1c1416; border: 1px solid #59262a; color: #ffb4ab; padding: 12px 14px; border-radius: 10px; font-family: ui-monospace, monospace; font-size: 12.5px; margin: 16px 0; }
+  .wrap { max-width: 660px; margin: 0 auto; }
+  h1 { margin: 0 0 8px; font-size: 23px; color: #ff7a18; }
+  .err { background: #1c1416; border: 1px solid #59262a; color: #ffb4ab; padding: 12px 14px; border-radius: 10px; font-family: ui-monospace, monospace; font-size: 12.5px; margin: 16px 0; overflow-wrap: anywhere; }
   .card { background: #161920; border: 1px solid #2a2f3d; border-radius: 12px; padding: 16px 20px; margin-top: 16px; }
   .card h3 { margin: 0 0 8px; font-size: 14px; color: #fff; }
   code { background: #0b0d11; padding: 2px 6px; border-radius: 5px; color: #ffd166; font-size: 12px; }
-  li { margin-bottom: 8px; color: #c7cedd; }
-  li strong { color: #fff; }
-  a { color: #ff7a18; }
+  .actions { display: flex; gap: 10px; margin-top: 18px; }
+  .btn { padding: 9px 16px; border-radius: 8px; border: 1px solid #2a2f3d; background: #1e222c; color: #eef1f7; font: 600 13px/1 system-ui, sans-serif; cursor: pointer; }
+  .btn.primary { background: #ff7a18; border-color: #ff7a18; color: #111; }
 </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>⚡ Could not reach ChatJimmy</h1>
+    <h1>⚡ Page generation hiccup</h1>
     <p>Target URL: <code>${esc(url)}</code><br/>Endpoint: <code>${esc(settings.endpoint)}</code></p>
     <div class="err">${esc(errMsg)}</div>
     ${corsGuide}
-    <p style="margin-top:18px"><a href="${esc(url)}">Try again</a></p>
+    <div class="actions">
+      <button type="button" class="btn primary" data-jimmy-action="retry">↻ Regenerate Page</button>
+      <button type="button" class="btn" data-jimmy-action="back">← Go Back</button>
+    </div>
   </div>
 </body>
 </html>`;
   }
 
-  // --- ChatJimmy Streaming Client ---
-  async function generatePageWithJimmy({ url, linkText, referrerUrl, method, formData, signal, onChunk }) {
+  // --- ChatJimmy Streaming Client with Auto-Retry on Degenerate / "unknown." Outputs ---
+  async function requestJimmyOnce({ url, linkText, referrerUrl, method, formData, signal, onChunk, attempt }) {
+    const useBuiltInTheme = !(settings.customPrompt && settings.customPrompt.trim());
     const sysPrompt = buildSystemPrompt(settings.vibe, settings.customPrompt);
-    const parts = [`Generate the complete standalone HTML5 web page for URL: ${url}`];
+    const parts = [`Generate the semantic HTML page content for URL: ${url}`];
     if (settings.passContext && referrerUrl && referrerUrl !== 'jimmy://home') {
       parts.push(`Referrer URL: ${referrerUrl}`);
     }
@@ -312,6 +1204,14 @@
     if (method === 'POST' && formData && Object.keys(formData).length > 0) {
       parts.push(`User just submitted a POST form with data: ${JSON.stringify(formData)}. Reflect this submission on the resulting page!`);
     }
+    if (attempt > 1) {
+      parts.push(
+        'IMPORTANT RETRY: Your previous attempt was empty, said "unknown", or repeated the same item. Output a FULL, vivid, well-structured HTML page with <title>, <header class="site-header">, <div class="page-shell">, and 12+ completely distinct items and links.'
+      );
+    }
+
+    const baseTopK = clampTopK(settings.topK);
+    const topK = attempt > 1 ? Math.max(4, Math.min(MAX_TOPK, baseTopK === 8 ? 6 : 8)) : baseTopK;
 
     const t0 = performance.now();
     const res = await fetch(settings.endpoint, {
@@ -322,7 +1222,7 @@
         chatOptions: {
           selectedModel: settings.model || 'llama3.1-8B',
           systemPrompt: sysPrompt,
-          topK: Number(settings.topK) || 8,
+          topK,
         },
         attachment: null,
       }),
@@ -331,7 +1231,7 @@
 
     if (!res.ok) {
       const bodyTxt = await res.text().catch(() => '');
-      throw new Error(`HTTP ${res.status} ${res.statusText}${bodyTxt ? ': ' + bodyTxt.slice(0, 160) : ''}`);
+      throw new Error(`HTTP ${res.status} ${res.statusText}${bodyTxt ? ': ' + bodyTxt.slice(0, 180) : ''}`);
     }
 
     let raw = '';
@@ -342,7 +1242,7 @@
         const { done, value } = await reader.read();
         if (done) break;
         raw += decoder.decode(value, { stream: true });
-        if (onChunk) onChunk(raw.length);
+        if (onChunk) onChunk(raw.length, attempt);
       }
       raw += decoder.decode();
     } else {
@@ -355,8 +1255,23 @@
     if (statsMatch) {
       try { stats = JSON.parse(statsMatch[1]); } catch {}
     }
-    const html = extractHtml(raw);
-    return { html, stats, wallMs };
+
+    const processed = processGeneratedHtml(raw, url, settings.vibe, useBuiltInTheme);
+    return { ...processed, stats, wallMs };
+  }
+
+  async function generatePageWithJimmy(params) {
+    let lastReason = 'Model returned an unusable page';
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const result = await requestJimmyOnce({ ...params, attempt });
+      if (result.ok) {
+        return { html: result.html, title: result.title, stats: result.stats, wallMs: result.wallMs, attempts: attempt };
+      }
+      lastReason = result.reason || lastReason;
+      if (params.signal && params.signal.aborted) break;
+      if (params.onRetry) params.onRetry(attempt + 1, lastReason);
+    }
+    throw new Error(`ChatJimmy returned broken output after 2 tries (${lastReason}). Click Regenerate to try again.`);
   }
 
   // --- Browser State (Multi-Tab) ---
@@ -388,6 +1303,8 @@
   const elSourceMeta = document.getElementById('source-meta');
   const elSourceCode = document.getElementById('source-code');
   const elBtnCopySource = document.getElementById('btn-copy-source');
+  const elLoadingPill = document.getElementById('loading-pill');
+  const elLoadingText = document.getElementById('loading-text');
   const elHoverUrl = document.getElementById('hover-url');
 
   // Settings Drawer refs
@@ -404,6 +1321,12 @@
   const getTab = (id) => tabs.find((t) => t.id === id) || null;
   const currentTab = () => getTab(activeTabId);
   const currentEntry = (tab) => (tab && tab.index >= 0 ? tab.history[tab.index] : null);
+
+  function setLoadingOverlay(show, text) {
+    if (!elLoadingPill) return;
+    elLoadingPill.hidden = !show;
+    if (show && elLoadingText) elLoadingText.textContent = text || 'Generating page…';
+  }
 
   function createTab(initialUrl = 'jimmy://home', activate = true) {
     const tab = {
@@ -500,6 +1423,7 @@
       elProgress.classList.add('active');
       elSpeedPill.textContent = 'generating…';
       elSpeedPill.className = 'speed-pill live';
+      setLoadingOverlay(true, `Generating ${shortHost(url)}…`);
     }
 
     try {
@@ -510,22 +1434,26 @@
         method: opts.method || 'GET',
         formData: opts.formData || null,
         signal: ac.signal,
-        onChunk: (bytes) => {
+        onChunk: (bytes, attempt) => {
           if (tab.id === activeTabId) {
-            elSpeedPill.textContent = `⚡ ${(bytes / 1024).toFixed(1)} KB…`;
+            const prefix = attempt > 1 ? '↻ ' : '⚡ ';
+            elSpeedPill.textContent = `${prefix}${(bytes / 1024).toFixed(1)} KB…`;
+          }
+        },
+        onRetry: () => {
+          if (tab.id === activeTabId) {
+            elSpeedPill.textContent = '↻ retrying…';
+            setLoadingOverlay(true, `Clean retry for ${shortHost(url)}…`);
           }
         },
       });
 
       if (ac.signal.aborted) return;
       entry.html = result.html;
+      entry.title = result.title || entry.title;
       entry.stats = result.stats;
       entry.wallMs = result.wallMs;
       entry.cached = false;
-
-      // Extract <title> immediately
-      const tm = result.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-      if (tm && tm[1].trim()) entry.title = tm[1].replace(/<[^>]+>/g, '').trim().slice(0, 80);
 
       // Add to recent history
       const existingH = recentHistory.findIndex((h) => h.url === url);
@@ -603,6 +1531,7 @@
     // Progress & Speed pill
     elProgress.classList.toggle('active', Boolean(cur?.loading));
     if (!cur?.loading) {
+      setLoadingOverlay(false);
       if (!entry || entry.url === 'jimmy://home') {
         elSpeedPill.textContent = 'Taalas HC1 ready';
         elSpeedPill.className = 'speed-pill';
@@ -664,7 +1593,7 @@
         ${needsCorsHint ? `
         <div class="home-notice">
           <strong>Heads up on CORS:</strong> <code>chatjimmy.ai/api/chat</code> doesn't send CORS headers for GitHub Pages.
-          Point <strong>Endpoint</strong> to your Cloudflare Worker relay (<code>worker/worker.js</code> in this repo) or run <code>node server.mjs</code> locally.
+          Open <strong>Settings</strong> and click <strong>Reset Defaults</strong> to use the built-in Cloudflare Worker relay, or run <code>node server.mjs</code> locally.
           <button type="button" class="pill-btn" id="home-open-settings">⚙ Configure Endpoint</button>
         </div>` : ''}
 
@@ -727,8 +1656,15 @@
       elHomeView.hidden = false;
       elFrame.hidden = true;
       elSourceView.hidden = true;
+      setLoadingOverlay(false);
       renderHomeView();
       return;
+    }
+
+    if (cur?.loading && !entry.html) {
+      setLoadingOverlay(true, `Generating ${shortHost(entry.url)}…`);
+    } else {
+      setLoadingOverlay(false);
     }
 
     elHomeView.hidden = true;
@@ -746,27 +1682,29 @@
     }
   }
 
+  function goBack(tab) {
+    if (!tab || tab.index <= 0) return;
+    tab.index--;
+    const e = currentEntry(tab);
+    if (e && e.html) e.cached = true;
+    renderChrome();
+    renderViewport();
+  }
+
+  function goForward(tab) {
+    if (!tab || tab.index >= tab.history.length - 1) return;
+    tab.index++;
+    const e = currentEntry(tab);
+    if (e && e.html) e.cached = true;
+    renderChrome();
+    renderViewport();
+  }
+
   // --- Toolbar Events ---
   elBtnNewTab.onclick = () => createTab('jimmy://home', true);
   elBtnHome.onclick = () => navigate(activeTabId, 'jimmy://home');
-  elBtnBack.onclick = () => {
-    const cur = currentTab();
-    if (!cur || cur.index <= 0) return;
-    cur.index--;
-    const e = currentEntry(cur);
-    if (e && e.html) e.cached = true;
-    renderChrome();
-    renderViewport();
-  };
-  elBtnFwd.onclick = () => {
-    const cur = currentTab();
-    if (!cur || cur.index >= cur.history.length - 1) return;
-    cur.index++;
-    const e = currentEntry(cur);
-    if (e && e.html) e.cached = true;
-    renderChrome();
-    renderViewport();
-  };
+  elBtnBack.onclick = () => goBack(currentTab());
+  elBtnFwd.onclick = () => goForward(currentTab());
   elBtnReload.onclick = () => {
     const cur = currentTab();
     const entry = currentEntry(cur);
@@ -811,7 +1749,7 @@
     elSetEndpoint.value = settings.endpoint;
     elSetVibe.value = settings.vibe;
     elSetModel.value = settings.model;
-    elSetTopK.value = String(settings.topK);
+    elSetTopK.value = String(clampTopK(settings.topK));
     elSetContext.checked = Boolean(settings.passContext);
     elSetPrompt.value = settings.customPrompt || '';
     elSetStatus.textContent = '';
@@ -831,7 +1769,8 @@
     settings.endpoint = elSetEndpoint.value.trim() || defaultEndpoint();
     settings.vibe = elSetVibe.value;
     settings.model = elSetModel.value.trim() || 'llama3.1-8B';
-    settings.topK = Math.max(1, Math.min(50, Number(elSetTopK.value) || 8));
+    settings.topK = clampTopK(elSetTopK.value);
+    elSetTopK.value = String(settings.topK);
     settings.passContext = elSetContext.checked;
     settings.customPrompt = elSetPrompt.value;
     saveSettings();
@@ -871,7 +1810,7 @@
       elSetStatus.className = 'settings-status ok';
       elConnDot.className = 'pulse-dot ok';
     } catch (err) {
-      elSetStatus.textContent = `Failed: ${err.message} (likely CORS — use Cloudflare Worker or node server.mjs)`;
+      elSetStatus.textContent = `Failed: ${err.message}`;
       elSetStatus.className = 'settings-status err';
       elConnDot.className = 'pulse-dot err';
     }
@@ -900,6 +1839,20 @@
         entry.title = msg.title.slice(0, 80);
         renderChrome();
       }
+      return;
+    }
+
+    if (msg.type === 'jimmyweb:retry') {
+      const sourceTab = getTab(msg.tabId) || currentTab();
+      const entry = currentEntry(sourceTab);
+      if (sourceTab && (msg.url || entry?.url)) {
+        navigate(sourceTab.id, msg.url || entry.url, { replace: true });
+      }
+      return;
+    }
+
+    if (msg.type === 'jimmyweb:back') {
+      goBack(getTab(msg.tabId) || currentTab());
       return;
     }
 

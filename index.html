@@ -6,7 +6,7 @@
   <title>JimmyWeb — LLM Browser-in-a-Browser</title>
   <meta name="description" content="A full web browser inside your browser where every single page, link, and search result is generated live at ~15,000 tok/s by ChatJimmy (Taalas HC1)." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230f1115'/><text x='16' y='23' font-size='20' text-anchor='middle'>⚡</text></svg>" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=2" />
 </head>
 <body>
   <div id="browser">
@@ -64,6 +64,10 @@
         </div>
         <pre id="source-code"></pre>
       </div>
+      <div id="loading-pill" hidden>
+        <span class="loading-spinner"></span>
+        <span id="loading-text">Generating page…</span>
+      </div>
       <div id="hover-url" hidden></div>
     </div>
   </div>
@@ -102,8 +106,8 @@
           <input id="set-model" type="text" value="llama3.1-8B" />
         </label>
         <label class="field">
-          <span>topK (creativity)</span>
-          <input id="set-topk" type="number" min="1" max="50" step="1" value="8" />
+          <span>topK (1–8, API max 8)</span>
+          <input id="set-topk" type="number" min="1" max="8" step="1" value="8" />
         </label>
       </div>
 
@@ -126,6 +130,6 @@
     </div>
   </aside>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=2"></script>
 </body>
 </html>
